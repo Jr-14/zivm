@@ -15,5 +15,12 @@ master
 0.14.1
 ```
 
+# To Do APIs
+- [x] list-remote (list available remote versions)
+- [ ] install {version}
+- [ ] switch {version}
+- [ ] list-installed (list instaled versions)
+
+
 # Documentation
 - [Zig Download](https://ziglang.org/download/)
