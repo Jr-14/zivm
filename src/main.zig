@@ -238,7 +238,15 @@ fn fail(io: std.Io, comptime format: []const u8, args: anytype) !noreturn {
     var buffer: [4096]u8 = undefined;
     var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
     try stderr.interface.print(format ++ "\n", args);
+    try stderr.interface.flush();
     std.process.exit(1);
+}
+
+fn print(io: std.Io, comptime format: []const u8, args: anytype) !void {
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    try stdout.interface.print(format ++ "\n", args);
+    try stdout.interface.flush();
 }
 
 const Command = enum {
@@ -280,16 +288,9 @@ pub fn main(init: std.process.Init) !void {
 
     switch (command) {
         .@"list-remote" => try listRemote(io, allocator),
-        // .@"list-remote" => {
-        //     var mirrors = try getCommunityMirrors(io, allocator);
-        //     for (mirrors.lines) |mirror| {
-        //         std.debug.print("{s}\n", .{ mirror });
-        //     }
-        //     defer mirrors.deinit();
-        // },
         .version => {
-            std.log.err("TODO: version command", .{});
-            std.process.exit(1);
+            // std.debug.print("0.1.0\n", .{});
+            try print(io, "0.1.0", .{});
         },
     }
 
@@ -300,4 +301,5 @@ pub fn main(init: std.process.Init) !void {
     // const release_history = try buildHistory(allocator, parsed_json.value);
     // _ = release_history;
     //
+    std.process.exit(0);
 }
