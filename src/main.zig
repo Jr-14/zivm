@@ -271,8 +271,11 @@ fn listRemote(io: std.Io, allocator: std.mem.Allocator) !void {
     }
 }
 
+fn createDir() !void {}
+
 fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
     var mirrors = try getCommunityMirrors(io, allocator);
+    defer mirrors.deinit();
 
     const os = @tagName(builtin.target.os.tag);
     const arch = @tagName(builtin.target.cpu.arch);
@@ -281,23 +284,42 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     const csprng: std.Random.IoSource = .{ .io = io };
     const random = csprng.interface();
     const mirror = mirrors.rand(random);
-    try print(io, "Retrieved mirror: {s}", .{ mirror });
+    try print(io, "Retrieved mirror: {s}", .{mirror});
 
     var body: std.Io.Writer.Allocating = .init(allocator);
     defer body.deinit();
 
+    var version_buffer: [64]u8 = undefined;
+    const filename = try std.fmt.bufPrint(
+        &version_buffer,
+        "zig-{s}-{s}-{s}.tar.xz",
+        .{ arch, os, version },
+    );
+
     var url_buffer: [128]u8 = undefined;
     const url = try std.fmt.bufPrint(
         &url_buffer,
-        "{s}/zig-{s}-{s}-{s}.tar.xz",
-        .{ mirror, arch, os, version },
+        "{s}/{s}",
+        .{ mirror, filename },
     );
     const status = try get(io, allocator, &body.writer, .{
         .url = url,
     });
     try print(io, "status: {s} - body length: {d}\n", .{ @tagName(status), body.written().len });
 
-    const file = try std.Io.Dir.cwd().createFile(io, "test.tar.xz", .{});
+    const version_dir = "zig/version";
+
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(
+        &path_buffer,
+        "{s}/{s}",
+        .{ version_dir, filename },
+    );
+
+    try std.Io.Dir.cwd().createDirPath(io, version_dir);
+
+    std.debug.print("FILE PATH: {s}\n", .{path});
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
     defer file.close(io);
 
     var file_buffer: [4096]u8 = undefined;
@@ -307,7 +329,6 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     try file_writer_interface.writeAll(body.written());
     try file_writer_interface.flush();
 }
-
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
@@ -324,10 +345,12 @@ pub fn main(init: std.process.Init) !void {
     const command = std.meta.stringToEnum(Command, command_arg) orelse try fail(io, "unknown command '{s}'\n" ++ usage_string, .{command_arg});
 
     switch (command) {
-        .install => try install(io, allocator, "0.17.0"),
+        .install => {
+            const version = args.next() orelse try fail(io, "Expected version string", .{});
+            try install(io, allocator, version);
+        },
         .@"list-remote" => try listRemote(io, allocator),
         .version => try print(io, "0.1.0", .{}),
-        
     }
 
     // const parsed_json = try getIndex(init.io, allocator);

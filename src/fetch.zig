@@ -85,6 +85,9 @@ pub fn getCommunityMirrors(io: std.Io, allocator: std.mem.Allocator) !Mirrors {
     };
 }
 
+/// Get the tarball from the given
+pub fn getTarball() !void {}
+
 pub fn getIndex(io: std.Io, allocator: std.mem.Allocator) !json.Parsed(json.Value) {
     var body: std.Io.Writer.Allocating = .init(allocator);
     defer body.deinit();
