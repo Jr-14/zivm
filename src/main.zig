@@ -307,27 +307,42 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     });
     try print(io, "status: {s} - body length: {d}\n", .{ @tagName(status), body.written().len });
 
-    const version_dir = "zig/version";
+    const version_path = "zig/version";
 
     var path_buffer: [128]u8 = undefined;
     const path = try std.fmt.bufPrint(
         &path_buffer,
         "{s}/{s}",
-        .{ version_dir, filename },
+        .{ version_path, filename },
     );
-
-    try std.Io.Dir.cwd().createDirPath(io, version_dir);
+    const cwd = std.Io.Dir.cwd();
+    const version_dir = try std.Io.Dir.cwd().createDirPathOpen(io, version_path, .{});
+    defer version_dir.close(io);
 
     std.debug.print("FILE PATH: {s}\n", .{path});
-    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    const file = try cwd.createFile(io, path, .{ .read = true });
     defer file.close(io);
 
-    var file_buffer: [4096]u8 = undefined;
+    var file_buffer: [16 * 1024]u8 = undefined;
     var file_writer = file.writer(io, &file_buffer);
     const file_writer_interface = &file_writer.interface;
 
     try file_writer_interface.writeAll(body.written());
     try file_writer_interface.flush();
+
+    var reader_buffer: [16 * 1024]u8 = undefined;
+    var file_reader = file.reader(io, &reader_buffer);
+    const file_reader_interface = &file_reader.interface;
+
+    var decompressed = blk: {
+        const comp_buffer = try allocator.alloc(u8, 16 * 1024);
+        errdefer allocator.free(comp_buffer);
+
+        break :blk try std.compress.xz.Decompress.init(file_reader_interface, allocator, comp_buffer);
+    };
+    defer decompressed.deinit();
+
+    try std.tar.extract(io, version_dir, &decompressed.reader, .{});
 }
 
 pub fn main(init: std.process.Init) !void {
