@@ -1,8 +1,10 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const http = std.http;
 const json = std.json;
 const fetch = @import("fetch.zig");
 
+const get = fetch.fetch;
 const getIndex = fetch.getIndex;
 const getCommunityMirrors = fetch.getCommunityMirrors;
 const getRandomCommunityMirrors = fetch.getRandomCommunityMirror;
@@ -235,6 +237,7 @@ fn buildHistory(allocator: std.mem.Allocator, index: json.Value) !ReleaseHistory
 }
 
 fn fail(io: std.Io, comptime format: []const u8, args: anytype) !noreturn {
+    // I wonder if the size of the buffer is enough
     var buffer: [4096]u8 = undefined;
     var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
     try stderr.interface.print(format ++ "\n", args);
@@ -243,6 +246,7 @@ fn fail(io: std.Io, comptime format: []const u8, args: anytype) !noreturn {
 }
 
 fn print(io: std.Io, comptime format: []const u8, args: anytype) !void {
+    // I wonder if the size of the buffer is enough
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     try stdout.interface.print(format ++ "\n", args);
@@ -250,6 +254,7 @@ fn print(io: std.Io, comptime format: []const u8, args: anytype) !void {
 }
 
 const Command = enum {
+    install,
     version, // TODO: add version command
     @"list-remote",
 };
@@ -264,6 +269,43 @@ fn listRemote(io: std.Io, allocator: std.mem.Allocator) !void {
     while (iter.next()) |version| {
         std.debug.print("{s}\n", .{version.*});
     }
+}
+
+fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
+    var mirrors = try getCommunityMirrors(io, allocator);
+
+    const os = @tagName(builtin.target.os.tag);
+    const arch = @tagName(builtin.target.cpu.arch);
+    try print(io, "Operating System: {s}-{s}", .{ arch, os });
+
+    const csprng: std.Random.IoSource = .{ .io = io };
+    const random = csprng.interface();
+    const mirror = mirrors.rand(random);
+    try print(io, "Retrieved mirror: {s}", .{ mirror });
+
+    var body: std.Io.Writer.Allocating = .init(allocator);
+    defer body.deinit();
+
+    var url_buffer: [128]u8 = undefined;
+    const url = try std.fmt.bufPrint(
+        &url_buffer,
+        "{s}/zig-{s}-{s}-{s}.tar.xz",
+        .{ mirror, arch, os, version },
+    );
+    const status = try get(io, allocator, &body.writer, .{
+        .url = url,
+    });
+    try print(io, "status: {s} - body length: {d}\n", .{ @tagName(status), body.written().len });
+
+    const file = try std.Io.Dir.cwd().createFile(io, "test.tar.xz", .{});
+    defer file.close(io);
+
+    var file_buffer: [4096]u8 = undefined;
+    var file_writer = file.writer(io, &file_buffer);
+    const file_writer_interface = &file_writer.interface;
+
+    try file_writer_interface.writeAll(body.written());
+    try file_writer_interface.flush();
 }
 
 
@@ -281,17 +323,11 @@ pub fn main(init: std.process.Init) !void {
     const command_arg = args.next() orelse try fail(io, usage_string, .{});
     const command = std.meta.stringToEnum(Command, command_arg) orelse try fail(io, "unknown command '{s}'\n" ++ usage_string, .{command_arg});
 
-    // Wondering if I can end up using std.Random.DefaultPrng since this takes a bit of time to run?
-    // Is it worth the time?
-    var csprng: std.Random.IoSource = .{ .io = io};
-    _ = csprng.interface();
-
     switch (command) {
+        .install => try install(io, allocator, "0.17.0"),
         .@"list-remote" => try listRemote(io, allocator),
-        .version => {
-            // std.debug.print("0.1.0\n", .{});
-            try print(io, "0.1.0", .{});
-        },
+        .version => try print(io, "0.1.0", .{}),
+        
     }
 
     // const parsed_json = try getIndex(init.io, allocator);

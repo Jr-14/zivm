@@ -8,7 +8,7 @@ const FetchOptions = struct {
     user_agent: ?[]const u8 = null,
 };
 
-fn fetch(io: std.Io, allocator: std.mem.Allocator, response_writer: *std.Io.Writer, options: FetchOptions) !http.Status {
+pub fn fetch(io: std.Io, allocator: std.mem.Allocator, response_writer: *std.Io.Writer, options: FetchOptions) !http.Status {
     var owned_client: ?http.Client = null;
     const client: *http.Client = if (options.client) |provided| provided else blk: {
         owned_client = .{
