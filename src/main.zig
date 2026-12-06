@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const http = std.http;
 const json = std.json;
 const fetch = @import("fetch.zig");
+const Archive = @import("archive.zig");
 
 const get = fetch.fetch;
 const getIndex = fetch.getIndex;
@@ -293,44 +294,34 @@ fn buildArchiveDir(allocator: std.mem.allocator, base_path: []const u8, version:
     return allocator.dupe(u8, filename);
 }
 
-fn buildArchiveFilename(allocator: std.mem.Allocator, version: []const u8) ![]u8 {
-    var buffer: [1024]u8 = undefined;
-    const os = @tagName(builtin.target.os.tag);
-    const arch = @tagName(builtin.target.cpu.arch);
-
-    const filename = try std.mem.print(
-        &buffer,
-        "zig-{s}-{s}-{s}.tar.xz",
-        .{ arch, os, version },
-    );
-
-    return allocator.dupe(u8, filename);
+fn dirExists(io: std.Io, path: []const u8) !bool {
+    const cwd = std.Io.Dir.cwd();
+    cwd.access(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    return true;
 }
 
-test "buildArchiveFilename" {
-    const allocator = std.testing.allocator;
-    const filename = try buildArchiveFilename(std.testing.allocator, "0.17.1");
-    defer allocator.free(filename);
-    try std.testing.expectEqualSlices(u8, filename, "zig-aarch64-macos-0.17.1.tar.xz");
-}
+fn cleanInstall() void {}
 
 fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
-    const version_path = "zig/version";
-    const archive_path = version_path ++ "/archive";
-    const binary_path = version_path ++ "/bin";
-    _ = binary_path;
-
-    const filename = try buildArchiveFilename(allocator, version);
-    defer allocator.free(filename);
-
-    var path_buffer: [128]u8 = undefined;
-    const path = try std.fmt.bufPrint(
-        &path_buffer,
-        "{s}/{s}",
-        .{ archive_path, filename },
-    );
-
     const cwd = std.Io.Dir.cwd();
+
+    const archive: Archive = try .init(io, allocator, .{
+        .base_path = "zig/version",
+        .version = version,
+        .os = builtin.target.os.tag,
+        .arch = builtin.target.cpu.arch,
+    });
+    defer archive.deinit(allocator);
+
+    if (try archive.exists(io, allocator, cwd)) {
+        std.debug.print("tar file exists!!!\n", .{});
+
+        try archive.deleteArchive(io, cwd);
+        return;
+    }
 
     // if (try checkFileExists(io, cwd, path)) {
     //     std.debug.print("{s} exists!", .{ path });
@@ -351,20 +342,34 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     var url_buffer: [128]u8 = undefined;
     const url = try std.fmt.bufPrint(
         &url_buffer,
-        "{s}/{s}",
-        .{ mirror, filename },
+        "{s}/{s}.tar.xz",
+        .{ mirror, archive.base_file_name },
     );
     try print(io, "URL: {s}", .{url});
     const status = try get(io, allocator, &body.writer, .{
         .url = url,
     });
     try print(io, "status: {s} - body length: {d}\n", .{ @tagName(status), body.written().len });
-    const version_dir = try std.Io.Dir.cwd().createDirPathOpen(io, version_path, .{});
-    defer version_dir.close(io);
+    const version_path = try std.mem.Allocator.print(
+        allocator,
+        "{s}/archive",
+        .{archive.base_path},
+    );
+    const archive_dir = try std.Io.Dir.cwd().createDirPathOpen(io, version_path, .{});
+    defer archive_dir.close(io);
 
-    std.debug.print("FILE PATH: {s}\n", .{path});
-    try std.Io.Dir.cwd().createDirPath(io, archive_path);
-    const file = try cwd.createFile(io, path, .{ .read = true });
+    std.debug.print("BASE PATH: {s}\n", .{version_path});
+    try std.Io.Dir.cwd().createDirPath(io, version_path);
+
+    const archive_file_path = try std.mem.Allocator.print(
+        allocator,
+        "{s}.tar.xz",
+        .{archive.archive_path},
+    );
+    defer allocator.free(archive_file_path);
+
+    std.debug.print("ARCHIVE FILE PATH: {s}\n", .{archive_file_path});
+    const file = try cwd.createFile(io, archive_file_path, .{ .read = true });
     defer file.close(io);
 
     var file_buffer: [16 * 1024]u8 = undefined;
@@ -386,12 +391,18 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     };
     defer decompressed.deinit();
 
-    var bin_buffer: [256]u8 = undefined;
-    const bin_path = try std.fmt.bufPrint(&bin_buffer, "{s}/{s}/zig", .{ archive_path, filename });
-    try print(io, "BINARY PATH: {s}", .{archive_path});
+    const relative_target = try std.mem.Allocator.print(
+        allocator,
+        "archive/{s}/zig",
+        .{archive.base_file_name},
+    );
+    defer allocator.free(relative_target);
 
-    try std.tar.extract(io, version_dir, &decompressed.reader, .{});
-    try std.Io.Dir.symLink(cwd, io, bin_path, "bin/zig", .{});
+    const symlink_path = try std.mem.Allocator.print(allocator, "{s}/zig", .{archive.base_path});
+    defer allocator.free(symlink_path);
+
+    try std.tar.extract(io, archive_dir, &decompressed.reader, .{});
+    try std.Io.Dir.symLink(cwd, io, relative_target, symlink_path, .{});
 }
 
 pub fn main(init: std.process.Init) !void {
