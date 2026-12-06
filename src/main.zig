@@ -271,15 +271,74 @@ fn listRemote(io: std.Io, allocator: std.mem.Allocator) !void {
     }
 }
 
-fn createDir() !void {}
+fn checkFileExists(io: std.Io, dir: std.Io.Dir, path: []const u8) !bool {
+    std.Io.Dir.access(dir, io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    return true;
+}
 
-fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
-    var mirrors = try getCommunityMirrors(io, allocator);
-    defer mirrors.deinit();
-
+fn buildArchiveDir(allocator: std.mem.allocator, base_path: []const u8, version: []const u8) ![]u8 {
+    var buffer: [1024]u8 = undefined;
     const os = @tagName(builtin.target.os.tag);
     const arch = @tagName(builtin.target.cpu.arch);
-    try print(io, "Operating System: {s}-{s}", .{ arch, os });
+
+    const filename = try std.mem.print(
+        &buffer,
+        "{s}/zig-{s}-{s}-{s}",
+        .{ base_path, arch, os, version },
+    );
+
+    return allocator.dupe(u8, filename);
+}
+
+fn buildArchiveFilename(allocator: std.mem.Allocator, version: []const u8) ![]u8 {
+    var buffer: [1024]u8 = undefined;
+    const os = @tagName(builtin.target.os.tag);
+    const arch = @tagName(builtin.target.cpu.arch);
+
+    const filename = try std.mem.print(
+        &buffer,
+        "zig-{s}-{s}-{s}.tar.xz",
+        .{ arch, os, version },
+    );
+
+    return allocator.dupe(u8, filename);
+}
+
+test "buildArchiveFilename" {
+    const allocator = std.testing.allocator;
+    const filename = try buildArchiveFilename(std.testing.allocator, "0.17.1");
+    defer allocator.free(filename);
+    try std.testing.expectEqualSlices(u8, filename, "zig-aarch64-macos-0.17.1.tar.xz");
+}
+
+fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
+    const version_path = "zig/version";
+    const archive_path = version_path ++ "/archive";
+    const binary_path = version_path ++ "/bin";
+    _ = binary_path;
+
+    const filename = try buildArchiveFilename(allocator, version);
+    defer allocator.free(filename);
+
+    var path_buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(
+        &path_buffer,
+        "{s}/{s}",
+        .{ archive_path, filename },
+    );
+
+    const cwd = std.Io.Dir.cwd();
+
+    // if (try checkFileExists(io, cwd, path)) {
+    //     std.debug.print("{s} exists!", .{ path });
+    //     return;
+    // }
+
+    var mirrors = try getCommunityMirrors(io, allocator);
+    defer mirrors.deinit();
 
     const csprng: std.Random.IoSource = .{ .io = io };
     const random = csprng.interface();
@@ -289,37 +348,22 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     var body: std.Io.Writer.Allocating = .init(allocator);
     defer body.deinit();
 
-    var version_buffer: [64]u8 = undefined;
-    const filename = try std.fmt.bufPrint(
-        &version_buffer,
-        "zig-{s}-{s}-{s}.tar.xz",
-        .{ arch, os, version },
-    );
-
     var url_buffer: [128]u8 = undefined;
     const url = try std.fmt.bufPrint(
         &url_buffer,
         "{s}/{s}",
         .{ mirror, filename },
     );
+    try print(io, "URL: {s}", .{url});
     const status = try get(io, allocator, &body.writer, .{
         .url = url,
     });
     try print(io, "status: {s} - body length: {d}\n", .{ @tagName(status), body.written().len });
-
-    const version_path = "zig/version";
-
-    var path_buffer: [128]u8 = undefined;
-    const path = try std.fmt.bufPrint(
-        &path_buffer,
-        "{s}/{s}",
-        .{ version_path, filename },
-    );
-    const cwd = std.Io.Dir.cwd();
     const version_dir = try std.Io.Dir.cwd().createDirPathOpen(io, version_path, .{});
     defer version_dir.close(io);
 
     std.debug.print("FILE PATH: {s}\n", .{path});
+    try std.Io.Dir.cwd().createDirPath(io, archive_path);
     const file = try cwd.createFile(io, path, .{ .read = true });
     defer file.close(io);
 
@@ -342,7 +386,12 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     };
     defer decompressed.deinit();
 
+    var bin_buffer: [256]u8 = undefined;
+    const bin_path = try std.fmt.bufPrint(&bin_buffer, "{s}/{s}/zig", .{ archive_path, filename });
+    try print(io, "BINARY PATH: {s}", .{archive_path});
+
     try std.tar.extract(io, version_dir, &decompressed.reader, .{});
+    try std.Io.Dir.symLink(cwd, io, bin_path, "bin/zig", .{});
 }
 
 pub fn main(init: std.process.Init) !void {
