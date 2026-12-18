@@ -423,6 +423,7 @@ pub fn main(init: std.process.Init) !void {
         .install => {
             const version = args.next() orelse try fail(io, "Expected version string", .{});
             try install(io, allocator, version);
+            try print(io, "Completed install {s}\n", .{ version });
         },
         .@"list-remote" => try listRemote(io, allocator),
         .version => try print(io, "0.1.0", .{}),
