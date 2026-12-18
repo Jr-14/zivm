@@ -7,9 +7,9 @@ const print = utils.print;
 
 const fetch = @import("fetch.zig");
 const get = fetch.fetch;
-const getCommunityMirrors = fetch.getCommunityMirrors;
+const Mirrors = fetch.Mirrors;
 
-fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
+pub fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
 
     const archive: Archive = try .init(io, allocator, .{
@@ -32,7 +32,7 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     //     return;
     // }
 
-    var mirrors = try getCommunityMirrors(io, allocator);
+    var mirrors = try Mirrors.get(io, allocator);
     defer mirrors.deinit();
 
     const csprng: std.Random.IoSource = .{ .io = io };
@@ -59,6 +59,7 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
         "{s}/archive",
         .{archive.base_path},
     );
+
     const archive_dir = try std.Io.Dir.cwd().createDirPathOpen(io, version_path, .{});
     defer archive_dir.close(io);
 
@@ -108,3 +109,5 @@ fn install(io: std.Io, allocator: std.mem.Allocator, version: []const u8) !void 
     try std.tar.extract(io, archive_dir, &decompressed.reader, .{});
     try std.Io.Dir.symLink(cwd, io, relative_target, symlink_path, .{});
 }
+
+fn cleanInstall() void {}

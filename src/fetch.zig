@@ -33,10 +33,46 @@ pub fn fetch(io: std.Io, allocator: std.mem.Allocator, response_writer: *std.Io.
     return result.status;
 }
 
+/// A datastructure containing a list of community mirrors
 pub const Mirrors = struct {
     allocator: std.mem.Allocator,
     bytes: []u8,
     lines: [][]const u8,
+
+    /// Get community mirrors download link from https://ziglang.org/download/community-mirrors.txt
+    pub fn get(io: std.Io, allocator: std.mem.Allocator) !Mirrors {
+        var body: std.Io.Writer.Allocating = .init(allocator);
+        defer body.deinit();
+
+        const status = try fetch(io, allocator, &body.writer, .{
+            .url = "https://ziglang.org/download/community-mirrors.txt",
+        });
+
+        if (status != .ok) {
+            std.log.err("Failed to fetch - status: {any}, response: {s}\n", .{ status, body.written() });
+            return error.FetchFailed;
+        }
+
+        const bytes = try body.toOwnedSlice();
+        errdefer allocator.free(bytes);
+
+        var lines: std.ArrayList([]const u8) = .empty;
+        errdefer lines.deinit(allocator);
+
+        var iterator = std.mem.splitScalar(u8, bytes, '\n');
+        while (iterator.next()) |line| {
+            const trimmed = std.mem.trim(u8, line, "\r \t");
+            if (trimmed.len == 0) continue;
+
+            try lines.append(allocator, trimmed);
+        }
+
+        return .{
+            .allocator = allocator,
+            .bytes = bytes,
+            .lines = try lines.toOwnedSlice(allocator),
+        };
+    }
 
     pub fn deinit(self: *Mirrors) void {
         self.allocator.free(self.lines);
@@ -49,41 +85,6 @@ pub const Mirrors = struct {
         return self.lines[idx];
     }
 };
-
-/// Fetch community mirrors download link
-pub fn getCommunityMirrors(io: std.Io, allocator: std.mem.Allocator) !Mirrors {
-    var body: std.Io.Writer.Allocating = .init(allocator);
-    defer body.deinit();
-
-    const status = try fetch(io, allocator, &body.writer, .{
-        .url = "https://ziglang.org/download/community-mirrors.txt",
-    });
-
-    if (status != .ok) {
-        std.log.err("Failed to fetch - status: {any}, response: {s}\n", .{ status, body.written() });
-        return error.FetchFailed;
-    }
-
-    const bytes = try body.toOwnedSlice();
-    errdefer allocator.free(bytes);
-
-    var lines: std.ArrayList([]const u8) = .empty;
-    errdefer lines.deinit(allocator);
-
-    var iterator = std.mem.splitScalar(u8, bytes, '\n');
-    while (iterator.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, "\r \t");
-        if (trimmed.len == 0) continue;
-
-        try lines.append(allocator, trimmed);
-    }
-
-    return .{
-        .allocator = allocator,
-        .bytes = bytes,
-        .lines = try lines.toOwnedSlice(allocator),
-    };
-}
 
 /// Get the tarball from the given
 pub fn getTarball() !void {}
@@ -102,8 +103,8 @@ pub fn getIndex(io: std.Io, allocator: std.mem.Allocator) !json.Parsed(json.Valu
     return try json.parseFromSlice(json.Value, allocator, body.written(), .{ .ignore_unknown_fields = true });
 }
 
-test "fetch community mirrors" {
-    var mirrors = try getCommunityMirrors(std.testing.io, std.testing.allocator);
+test "get community mirrors" {
+    var mirrors = try Mirrors.get(std.testing.io, std.testing.allocator);
     defer mirrors.deinit();
 
     for (mirrors.lines, 0..) |line, ind| {

@@ -64,6 +64,41 @@ pub fn deleteArchive(self: *const Archive, io: std.Io, dir: std.Io.Dir) !void {
     }
 }
 
+pub fn extractArchive(
+    self: *const Archive,
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    dir: std.Io.Dir,
+    reader: *std.Io.Reader,
+) void {
+    const version_path = try std.mem.Allocator.print(
+        allocator,
+        "{s}/archive",
+        .{self.base_path},
+    );
+
+    var decompressed = blk: {
+        const comp_buffer = try allocator.alloc(u8, 16 * 1024);
+        errdefer allocator.free(comp_buffer);
+
+        break :blk try std.compress.xz.Decompress.init(reader, allocator, comp_buffer);
+    };
+
+    defer decompressed.deinit();
+    const archive_dir = dir.createDirPathOpen(io, version_path, .{});
+    defer archive_dir.close(io);
+    try std.tar.extract(io, archive_dir, &decompressed.reader, .{});
+}
+
+pub fn getFilePath(self: *const Archive, allocator: std.mem.Allocator) []const u8 {
+    const archive_file_path = try std.mem.Allocator.print(
+        allocator,
+        "{s}.tar.xz",
+        .{self.archive_path},
+    );
+    return archive_file_path;
+}
+
 pub fn cleanCache() void {}
 
 test "Archive.init" {
