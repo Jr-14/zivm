@@ -10,6 +10,9 @@ const getIndex = fetch.getIndex;
 const getCommunityMirrors = fetch.getCommunityMirrors;
 const getRandomCommunityMirrors = fetch.getRandomCommunityMirror;
 
+const utils = @import("utils.zig");
+const print = utils.print;
+
 const Architectures = enum {
     src,
     bootstrap,
@@ -244,14 +247,6 @@ fn fail(io: std.Io, comptime format: []const u8, args: anytype) !noreturn {
     try stderr.interface.print(format ++ "\n", args);
     try stderr.interface.flush();
     std.process.exit(1);
-}
-
-fn print(io: std.Io, comptime format: []const u8, args: anytype) !void {
-    // I wonder if the size of the buffer is enough
-    var buffer: [4096]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
-    try stdout.interface.print(format ++ "\n", args);
-    try stdout.interface.flush();
 }
 
 const Command = enum {
